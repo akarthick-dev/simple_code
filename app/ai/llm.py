@@ -52,7 +52,7 @@ VAD_PRESETS: dict[str, types.AutomaticActivityDetection] = {
 def get_live_client() -> genai.Client:
     """Create a Gemini client configured for the v1beta Live API."""
     if not Setting.GEMINI_API_KEY:
-        raise RuntimeError("GOOGLE_API_KEY is not configured in .env")
+        raise RuntimeError("GOOGLE_API_KEY is not configured (set it in .env or Space Secrets)")
     return genai.Client(
         api_key=Setting.GEMINI_API_KEY,
         http_options={"api_version": "v1beta"},
