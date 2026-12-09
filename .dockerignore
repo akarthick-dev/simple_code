@@ -1,0 +1,8 @@
+.env
+.git/
+.pytest_cache/
+__pycache__/
+**/__pycache__/
+certs/
+explain.txt
+image.jpeg

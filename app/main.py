@@ -1,19 +1,50 @@
-from typing import Annotated
+from pathlib import Path
+import asyncio
+import contextlib
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
+from app.ai.llm import (
+    DEFAULT_LIVE_MODEL,
+    DEFAULT_VOICE,
+    SUPPORTED_LIVE_MODELS,
+    SUPPORTED_VOICES,
+    VAD_PRESETS,
+    relay_gemini_live_session,
+)
+from app.ai.nbfc import list_booked_tickets
+from app.ai.rag import (
+    clear_knowledge,
+    get_rag_stats,
+    is_rag_configured,
+    upsert_text,
+)
 from app.core.config import Setting
 
-app = FastAPI()
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+app = FastAPI(title="Muthoot Fincorp · Voice Desk")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+class TextKnowledgeRequest(BaseModel):
+    title: str = "Record"
+    text: str
+
 
 @app.get("/")
 async def landing_page():
-    return {"Hello": "World"}
+    """Serve the live voice interface."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")
 async def health_check():
     return {"status": "health"}
+
 
 @app.get("/api_key")
 async def get_api_key():
@@ -21,18 +52,78 @@ async def get_api_key():
     return {
         "groq_configured": bool(Setting.GROQ_API_KEY),
         "gemini_configured": bool(Setting.GEMINI_API_KEY),
+        "rag_configured": is_rag_configured(),
     }
 
-@app.post("/files/")
-async def create_file(file: Annotated[bytes, File()]):
-    return {"file_size": len(file)}
+
+@app.get("/api/voice/options")
+async def voice_options():
+    """Return supported live models, prebuilt voices, and VAD presets."""
+    return {
+        "default_model": DEFAULT_LIVE_MODEL,
+        "default_voice": DEFAULT_VOICE,
+        "models": list(SUPPORTED_LIVE_MODELS),
+        "voices": list(SUPPORTED_VOICES),
+        "vad_modes": list(VAD_PRESETS.keys()),
+        "rag_configured": is_rag_configured(),
+    }
 
 
-@app.post("/uploadfile/")
-async def create_upload_file(file: UploadFile):
-    return {"filename": file.filename}
+@app.get("/api/rag/stats")
+async def rag_stats():
+    """Return Upstash Vector DB record count and configuration status."""
+    return await asyncio.to_thread(get_rag_stats)
 
-@app.post("/uploadfile2/")
-async def create_upload_file2(file: UploadFile):
-    content = await file.read()
-    return {"filename": file.filename, "file_size": len(content)}
+
+@app.post("/api/rag/text")
+async def add_rag_text(req: TextKnowledgeRequest):
+    """Embed and store a record in Upstash Vector DB."""
+    if not is_rag_configured():
+        raise HTTPException(status_code=503, detail="Upstash Vector is not configured.")
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Text cannot be empty.")
+    return await asyncio.to_thread(upsert_text, req.text, req.title)
+
+
+@app.delete("/api/rag/clear")
+async def reset_rag():
+    """Clear all stored vectors from Upstash Vector DB."""
+    if not is_rag_configured():
+        raise HTTPException(status_code=503, detail="Upstash Vector is not configured.")
+    await asyncio.to_thread(clear_knowledge)
+    return {"cleared": True}
+
+
+@app.get("/api/tickets")
+async def list_tickets():
+    """Return booked loan applications stored in Upstash Vector DB."""
+    tickets = await asyncio.to_thread(list_booked_tickets)
+    return {"tickets": tickets}
+
+
+@app.websocket("/ws/voice")
+async def voice_websocket(
+    websocket: WebSocket,
+    model: str = Query(DEFAULT_LIVE_MODEL),
+    voice: str = Query(DEFAULT_VOICE),
+    vad: str = Query("balanced"),
+    lang: str = Query("auto"),
+):
+    """Bridge browser 16 kHz PCM audio with Gemini Live API."""
+    await websocket.accept()
+    try:
+        await relay_gemini_live_session(
+            websocket=websocket,
+            model=model,
+            voice_name=voice,
+            vad_mode=vad,
+            language_hint=lang,
+        )
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1000)
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"type": "error", "message": str(exc)})
+            await websocket.close(code=1011)
