@@ -15,19 +15,7 @@ const clearTranscriptBtn = document.getElementById("clearTranscriptBtn");
 const textForm = document.getElementById("textForm");
 const textInput = document.getElementById("textInput");
 const textSendBtn = document.getElementById("textSendBtn");
-const knowledgeBtn = document.getElementById("knowledgeBtn");
-const ragCount = document.getElementById("ragCount");
-const ragModal = document.getElementById("ragModal");
-const closeRagBtn = document.getElementById("closeRagBtn");
-const ragUploadForm = document.getElementById("ragUploadForm");
-const ragFileInput = document.getElementById("ragFileInput");
-const ragUploadBtn = document.getElementById("ragUploadBtn");
-const ragTextForm = document.getElementById("ragTextForm");
-const ragTitleInput = document.getElementById("ragTitleInput");
-const ragTextInput = document.getElementById("ragTextInput");
-const ragSaveBtn = document.getElementById("ragSaveBtn");
-const ragClearBtn = document.getElementById("ragClearBtn");
-const ragStatus = document.getElementById("ragStatus");
+const ticketStrip = document.getElementById("ticketStrip");
 const canvas = document.getElementById("visualizer");
 const ctx = canvas.getContext("2d");
 
@@ -41,6 +29,7 @@ let silentGain = null;
 let nextPlayTime = 0;
 let activeSources = new Set();
 let isMuted = false;
+let pendingStandby = false;
 let sessionStartMs = 0;
 let timerInterval = null;
 let micLevel = 0;
@@ -137,7 +126,7 @@ function startTimer() {
 function stopTimer() {
   clearInterval(timerInterval);
   timerInterval = null;
-  stageMeta.textContent = "16 kHz in · 24 kHz out · Built-in VAD & barge-in";
+  stageMeta.textContent = 'Say "standby" anytime to pause & disconnect';
 }
 
 function appendTranscript(role, text, finished) {
@@ -154,7 +143,7 @@ function appendTranscript(role, text, finished) {
 
     const badge = document.createElement("span");
     badge.className = "turn-role";
-    badge.textContent = role === "user" ? "You" : role === "system" ? "RAG" : "Gemini";
+    badge.textContent = role === "user" ? "You" : role === "system" ? "Desk" : "Gemini";
 
     const body = document.createElement("span");
     body.className = "turn-text";
@@ -229,17 +218,23 @@ function enqueuePcm24k(arrayBuffer) {
   nextPlayTime = startAt + audioBuffer.duration;
 
   activeSources.add(source);
-  setState("speaking", "Speaking", "Gemini is speaking — talk anytime to interrupt");
+  setState("speaking", "Speaking", "Speaking — talk anytime to interrupt");
 
   source.onended = () => {
     activeSources.delete(source);
-    if (activeSources.size === 0 && ws && ws.readyState === WebSocket.OPEN) {
+    if (activeSources.size === 0) {
       aiLevel = 0;
-      setState(
-        isMuted ? "muted" : "listening",
-        isMuted ? "Muted" : "Listening",
-        isMuted ? "Microphone muted" : "Listening in any language"
-      );
+      if (pendingStandby) {
+        enterStandbyMode();
+        return;
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        setState(
+          isMuted ? "muted" : "listening",
+          isMuted ? "Muted" : "Listening",
+          isMuted ? "Microphone muted" : "Listening in Tanglish or English"
+        );
+      }
     }
   };
 }
@@ -363,12 +358,13 @@ async function startSession() {
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
         isMuted = false;
+        pendingStandby = false;
         muteBtn.classList.remove("is-active");
         setControlsLocked(true);
         connectBtn.disabled = false;
         connectBtn.textContent = "End Voice";
         connectBtn.classList.add("is-live");
-        setState("listening", "Listening", "Listening in any language");
+        setState("listening", "Listening", "Listening in Tanglish or English");
         startTimer();
       } else if (msg.type === "interrupted") {
         clearPlaybackQueue();
@@ -383,8 +379,32 @@ async function startSession() {
       } else if (msg.type === "output_transcript") {
         appendTranscript("ai", msg.text, msg.finished);
       } else if (msg.type === "rag_search") {
-        stageMeta.textContent = `Searching knowledge: "${msg.query || "..."}"`;
+        stageMeta.textContent = `Checking records: "${msg.query || "..."}"`;
         appendTranscript("system", `Looked up "${msg.query || "..."}"`, true);
+      } else if (msg.type === "pin_status") {
+        appendTranscript(
+          "system",
+          msg.verified ? `PIN verified for ${msg.name}` : "PIN mismatch — retry requested",
+          true
+        );
+      } else if (msg.type === "ticket_booked") {
+        renderTicketCard(msg.ticket);
+        const appNo = msg.ticket.application_number || msg.ticket.ticket_id;
+        appendTranscript(
+          "system",
+          `Booked ${appNo} · ${msg.ticket.loan_type} (Rs ${msg.ticket.requested_amount})`,
+          true
+        );
+      } else if (msg.type === "standby") {
+        pendingStandby = true;
+        appendTranscript("system", "Standby mode — disconnected from Gemini Live", true);
+        if (activeSources.size === 0) {
+          enterStandbyMode();
+        } else {
+          setTimeout(() => {
+            if (pendingStandby) enterStandbyMode();
+          }, 3000);
+        }
       } else if (msg.type === "turn_complete") {
         activeUserTurn = null;
         activeAiTurn = null;
@@ -400,7 +420,9 @@ async function startSession() {
     };
 
     ws.onclose = () => {
-      cleanupSession(currentState === "error");
+      if (!pendingStandby) {
+        cleanupSession(currentState === "error");
+      }
     };
   } catch (err) {
     setState("error", "Error", err.message || "Microphone access denied");
@@ -444,6 +466,7 @@ function cleanupSession(preserveError = false) {
   micLevel = 0;
   aiLevel = 0;
   isMuted = false;
+  pendingStandby = false;
   activeUserTurn = null;
   activeAiTurn = null;
 
@@ -454,7 +477,56 @@ function cleanupSession(preserveError = false) {
   muteBtn.classList.remove("is-active");
 
   if (!preserveError) {
-    setState("idle", "Idle", "Start a session and speak in any language");
+    setState("idle", "Idle", "Tap Start Voice & talk in Tanglish or English");
+  }
+}
+
+function enterStandbyMode() {
+  pendingStandby = false;
+  cleanupSession(true);
+  setState("standby", "Standby", "On standby — tap Start Voice anytime");
+}
+
+function renderTicketCard(ticket) {
+  if (!ticket) return;
+  ticketStrip.classList.remove("hidden");
+  const card = document.createElement("div");
+  card.className = "ticket-card";
+
+  const main = document.createElement("div");
+  main.className = "ticket-main";
+
+  const appNo = ticket.application_number || ticket.ticket_id;
+  const title = document.createElement("div");
+  title.className = "ticket-title";
+  title.textContent = `${appNo} · ${ticket.customer_name} (${ticket.loan_type})`;
+
+  const sub = document.createElement("div");
+  sub.className = "ticket-sub";
+  sub.textContent = `₹${Number(ticket.requested_amount || 0).toLocaleString("en-IN")} · ${ticket.interest_rate} · ${ticket.city}`;
+
+  const badge = document.createElement("span");
+  badge.className = "ticket-badge";
+  badge.textContent = ticket.status || "Booked";
+
+  main.appendChild(title);
+  main.appendChild(sub);
+  card.appendChild(main);
+  card.appendChild(badge);
+  ticketStrip.prepend(card);
+}
+
+async function loadExistingTickets() {
+  try {
+    const res = await fetch("/api/tickets");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.tickets) && data.tickets.length > 0) {
+      ticketStrip.innerHTML = "";
+      data.tickets.slice(0, 3).reverse().forEach(renderTicketCard);
+    }
+  } catch {
+    // ignore startup errors
   }
 }
 
@@ -466,7 +538,7 @@ function toggleMute() {
     setState(
       isMuted ? "muted" : "listening",
       isMuted ? "Muted" : "Listening",
-      isMuted ? "Microphone muted" : "Listening in any language"
+      isMuted ? "Microphone muted" : "Listening in Tanglish or English"
     );
   }
 }
@@ -506,124 +578,19 @@ textForm.addEventListener("submit", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (
-    e.code === "Space" &&
-    document.activeElement !== textInput &&
-    document.activeElement !== ragTitleInput &&
-    document.activeElement !== ragTextInput &&
-    ws
-  ) {
+  if (e.code === "Space" && document.activeElement !== textInput && ws) {
     e.preventDefault();
     toggleMute();
   }
 });
 
-async function refreshRagStats() {
-  try {
-    const res = await fetch("/api/rag/stats");
-    if (!res.ok) return;
-    const data = await res.json();
-    ragCount.textContent = String(data.vector_count ?? 0);
-    if (!data.configured) {
-      ragStatus.textContent = "Upstash not configured";
-    } else {
-      ragStatus.textContent = `${data.vector_count} chunks stored`;
-    }
-  } catch {
-    // ignore background stat errors
-  }
-}
+loadExistingTickets();
 
-knowledgeBtn.addEventListener("click", () => {
-  ragModal.classList.remove("hidden");
-  refreshRagStats();
-});
-
-closeRagBtn.addEventListener("click", () => {
-  ragModal.classList.add("hidden");
-});
-
-ragModal.addEventListener("click", (e) => {
-  if (e.target === ragModal) {
-    ragModal.classList.add("hidden");
-  }
-});
-
-ragUploadForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const file = ragFileInput.files && ragFileInput.files[0];
-  if (!file) {
-    ragStatus.textContent = "Choose a file first";
-    return;
-  }
-  ragUploadBtn.disabled = true;
-  ragStatus.textContent = "Embedding & uploading...";
-  try {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch("/api/rag/upload", { method: "POST", body: form });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Upload failed");
-    ragFileInput.value = "";
-    await refreshRagStats();
-    ragStatus.textContent = `Added ${data.chunks_added} chunks from ${data.title}`;
-  } catch (err) {
-    ragStatus.textContent = err.message;
-  } finally {
-    ragUploadBtn.disabled = false;
-  }
-});
-
-ragTextForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = ragTextInput.value.trim();
-  const title = ragTitleInput.value.trim() || "Notes";
-  if (!text) {
-    ragStatus.textContent = "Enter some text first";
-    return;
-  }
-  ragSaveBtn.disabled = true;
-  ragStatus.textContent = "Embedding & saving...";
-  try {
-    const res = await fetch("/api/rag/text", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, text }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Save failed");
-    ragTextInput.value = "";
-    ragTitleInput.value = "";
-    await refreshRagStats();
-    ragStatus.textContent = `Saved ${data.chunks_added} chunks`;
-  } catch (err) {
-    ragStatus.textContent = err.message;
-  } finally {
-    ragSaveBtn.disabled = false;
-  }
-});
-
-ragClearBtn.addEventListener("click", async () => {
-  ragClearBtn.disabled = true;
-  ragStatus.textContent = "Clearing...";
-  try {
-    const res = await fetch("/api/rag/clear", { method: "DELETE" });
-    if (!res.ok) throw new Error("Clear failed");
-    await refreshRagStats();
-    ragStatus.textContent = "Knowledge base cleared";
-  } catch (err) {
-    ragStatus.textContent = err.message;
-  } finally {
-    ragClearBtn.disabled = false;
-  }
-});
-
-refreshRagStats();
-
-// Restrained studio dial visualizer
+// Smooth animated acoustic studio dial
 let smoothMic = 0;
 let smoothAi = 0;
 let phase = 0;
+let ripple = 0;
 
 function drawDial() {
   const w = canvas.width;
@@ -633,49 +600,72 @@ function drawDial() {
 
   smoothMic += (micLevel - smoothMic) * 0.22;
   smoothAi += (aiLevel - smoothAi) * 0.22;
-  phase += 0.025;
+  phase += 0.028;
+
+  const level = Math.max(smoothMic, smoothAi);
+  const breath = Math.sin(phase * 0.9) * 2.5;
+  ripple = (ripple + 0.008 + level * 0.015) % 1;
 
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle outer dial ticks
+  // Slowly rotating outer dial ticks
   const tickCount = 48;
+  const tickRot = phase * 0.08;
   for (let i = 0; i < tickCount; i++) {
-    const angle = (i / tickCount) * Math.PI * 2;
+    const angle = (i / tickCount) * Math.PI * 2 + tickRot;
     const isMajor = i % 4 === 0;
     const r0 = 186;
-    const r1 = isMajor ? 196 : 191;
+    const r1 = isMajor ? 198 : 192;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
     ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
-    ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.06)";
     ctx.lineWidth = isMajor ? 2 : 1;
     ctx.stroke();
   }
 
-  const level = Math.max(smoothMic, smoothAi);
-  let accent = "rgba(243, 241, 236, 0.25)";
+  let accent = "rgba(243, 241, 236, 0.28)";
   let coreFill = "rgba(255, 255, 255, 0.03)";
+  let rippleColor = "rgba(243, 241, 236, ";
 
   if (currentState === "speaking" || smoothAi > 0.03) {
-    accent = "rgba(230, 169, 83, 0.9)";
+    accent = "rgba(230, 169, 83, 0.92)";
     coreFill = `rgba(230, 169, 83, ${0.06 + smoothAi * 0.14})`;
+    rippleColor = "rgba(230, 169, 83, ";
   } else if (currentState === "listening") {
-    accent = "rgba(89, 201, 141, 0.88)";
+    accent = "rgba(89, 201, 141, 0.9)";
     coreFill = `rgba(89, 201, 141, ${0.05 + smoothMic * 0.14})`;
+    rippleColor = "rgba(89, 201, 141, ";
+  } else if (currentState === "standby") {
+    accent = "rgba(230, 169, 83, 0.48)";
+    coreFill = "rgba(230, 169, 83, 0.04)";
+    rippleColor = "rgba(230, 169, 83, ";
   } else if (currentState === "muted" || currentState === "error") {
-    accent = "rgba(224, 108, 101, 0.7)";
+    accent = "rgba(224, 108, 101, 0.75)";
     coreFill = "rgba(224, 108, 101, 0.06)";
+    rippleColor = "rgba(224, 108, 101, ";
   }
 
-  // Organic acoustic ring
-  const baseRadius = 112 + level * 22;
+  // Soft expanding ripple while live
+  if (currentState === "listening" || currentState === "speaking") {
+    const rPulse = 114 + ripple * (54 + level * 20);
+    const alpha = (1 - ripple) * (0.22 + level * 0.25);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPulse, 0, Math.PI * 2);
+    ctx.strokeStyle = `${rippleColor}${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // Organic breathing + audio-reactive ring
+  const baseRadius = 112 + breath + level * 22;
   const points = 72;
   ctx.beginPath();
   for (let i = 0; i <= points; i++) {
     const a = (i / points) * Math.PI * 2;
     const wave =
-      Math.sin(a * 4 + phase * 2.2) * (level * 12) +
-      Math.cos(a * 7 - phase * 1.4) * (level * 6);
+      Math.sin(a * 4 + phase * 2.2) * (1.2 + level * 12) +
+      Math.cos(a * 7 - phase * 1.4) * (0.8 + level * 6);
     const r = baseRadius + wave;
     const x = cx + Math.cos(a) * r;
     const y = cy + Math.sin(a) * r;
@@ -691,8 +681,8 @@ function drawDial() {
 
   // Inner reference circle
   ctx.beginPath();
-  ctx.arc(cx, cy, 74, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.arc(cx, cy, 74 + breath * 0.4, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -700,4 +690,3 @@ function drawDial() {
 }
 
 drawDial();
-

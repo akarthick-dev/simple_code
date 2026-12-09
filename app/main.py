@@ -2,7 +2,7 @@ from pathlib import Path
 import asyncio
 import contextlib
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -15,23 +15,23 @@ from app.ai.llm import (
     VAD_PRESETS,
     relay_gemini_live_session,
 )
+from app.ai.nbfc import list_booked_tickets
 from app.ai.rag import (
     clear_knowledge,
-    extract_text_from_upload,
     get_rag_stats,
     is_rag_configured,
-    upsert_document,
+    upsert_text,
 )
 from app.core.config import Setting
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="Gemini Live Voice")
+app = FastAPI(title="Muthoot Fincorp · Voice Desk")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 class TextKnowledgeRequest(BaseModel):
-    title: str = "Notes"
+    title: str = "Record"
     text: str
 
 
@@ -71,41 +71,34 @@ async def voice_options():
 
 @app.get("/api/rag/stats")
 async def rag_stats():
-    """Return Upstash Vector chunk count and configuration status."""
+    """Return Upstash Vector DB record count and configuration status."""
     return await asyncio.to_thread(get_rag_stats)
 
 
 @app.post("/api/rag/text")
 async def add_rag_text(req: TextKnowledgeRequest):
-    """Chunk, embed, and store pasted text into Upstash Vector."""
+    """Embed and store a record in Upstash Vector DB."""
     if not is_rag_configured():
         raise HTTPException(status_code=503, detail="Upstash Vector is not configured.")
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
-    return await asyncio.to_thread(upsert_document, req.title, req.text)
-
-
-@app.post("/api/rag/upload")
-async def upload_rag_file(file: UploadFile = File(...)):
-    """Extract text from an uploaded .txt/.md/.pdf/.json file and index it in Upstash Vector."""
-    if not is_rag_configured():
-        raise HTTPException(status_code=503, detail="Upstash Vector is not configured.")
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    text = extract_text_from_upload(file.filename or "upload.txt", raw)
-    if not text.strip():
-        raise HTTPException(status_code=400, detail="Could not extract text from file.")
-    return await asyncio.to_thread(upsert_document, file.filename or "Upload", text)
+    return await asyncio.to_thread(upsert_text, req.text, req.title)
 
 
 @app.delete("/api/rag/clear")
 async def reset_rag():
-    """Clear all stored vectors from Upstash Vector."""
+    """Clear all stored vectors from Upstash Vector DB."""
     if not is_rag_configured():
         raise HTTPException(status_code=503, detail="Upstash Vector is not configured.")
     await asyncio.to_thread(clear_knowledge)
     return {"cleared": True}
+
+
+@app.get("/api/tickets")
+async def list_tickets():
+    """Return booked loan applications stored in Upstash Vector DB."""
+    tickets = await asyncio.to_thread(list_booked_tickets)
+    return {"tickets": tickets}
 
 
 @app.websocket("/ws/voice")
@@ -126,6 +119,8 @@ async def voice_websocket(
             vad_mode=vad,
             language_hint=lang,
         )
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1000)
     except WebSocketDisconnect:
         pass
     except Exception as exc:

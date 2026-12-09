@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gemini Live Voice</title>
+  <title>Muthoot Fincorp · Voice</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <main class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-title">Live Voice</span>
+        <span class="brand-title">Muthoot Fincorp</span>
         <div class="status-pill" id="statusPill" data-state="idle">
           <span class="status-dot"></span>
           <span id="statusText">Idle</span>
@@ -41,7 +41,7 @@
           <select id="modelSelect">
             <option value="gemini-4-live" selected>gemini-4-live</option>
             <option value="gemini-3.8-live">gemini-3.8-live</option>
-            <option value="gemini-2.5-flash-native-audio-latest">gemini-2.5-native-audio</option>
+            <option value="gemini-2.5-flash-native-audio-latest">gemini-2.5-native</option>
           </select>
         </div>
 
@@ -60,10 +60,12 @@
         <canvas id="visualizer" width="480" height="480"></canvas>
       </div>
       <div class="stage-caption">
-        <p class="stage-title" id="stageTitle">Start a session and speak in any language</p>
-        <p class="stage-meta" id="stageMeta">16 kHz in · 24 kHz out · Built-in VAD &amp; barge-in</p>
+        <p class="stage-title" id="stageTitle">Tap Start Voice &amp; talk in Tanglish or English</p>
+        <p class="stage-meta" id="stageMeta">Say &ldquo;standby&rdquo; anytime to pause &amp; disconnect</p>
       </div>
     </section>
+
+    <section class="ticket-strip hidden" id="ticketStrip" aria-label="Booked Loan Applications"></section>
 
     <section class="transcript-panel" id="transcriptPanel">
       <div class="transcript-header">
@@ -77,7 +79,7 @@
         <input
           type="text"
           id="textInput"
-          placeholder="Optional: send a text message into the live voice session..."
+          placeholder="Optional: type a message into the live voice session..."
           autocomplete="off"
           disabled
         />
@@ -91,47 +93,10 @@
         <span>Mute</span>
         <span class="kbd">Space</span>
       </button>
-      <button type="button" class="btn" id="knowledgeBtn">
-        <span>Knowledge</span>
-        <span class="kbd" id="ragCount">0</span>
-      </button>
       <button type="button" class="btn" id="toggleTranscriptBtn">Hide Transcript</button>
     </footer>
   </main>
 
-  <div class="modal-backdrop hidden" id="ragModal" role="dialog" aria-modal="true" aria-labelledby="ragModalTitle">
-    <div class="modal-card">
-      <div class="modal-head">
-        <span id="ragModalTitle">Knowledge Base</span>
-        <button type="button" class="clear-btn" id="closeRagBtn">Close</button>
-      </div>
-
-      <div class="modal-body">
-        <form class="rag-section" id="ragUploadForm">
-          <label class="rag-label" for="ragFileInput">Upload file (.txt, .md, .pdf, .json)</label>
-          <div class="rag-row">
-            <input type="file" id="ragFileInput" accept=".txt,.md,.pdf,.json,.csv" />
-            <button type="submit" class="btn btn-sm" id="ragUploadBtn">Upload</button>
-          </div>
-        </form>
-
-        <form class="rag-section" id="ragTextForm">
-          <label class="rag-label" for="ragTitleInput">Or paste notes</label>
-          <input type="text" id="ragTitleInput" class="rag-input" placeholder="Title (e.g. Company FAQ, Resume, Notes)" />
-          <textarea id="ragTextInput" class="rag-textarea" rows="4" placeholder="Paste facts or text you want the voice AI to know..."></textarea>
-          <div class="rag-actions">
-            <span class="rag-status" id="ragStatus">Ready</span>
-            <div class="rag-btn-group">
-              <button type="button" class="clear-btn" id="ragClearBtn">Clear All</button>
-              <button type="submit" class="btn btn-sm btn-primary" id="ragSaveBtn">Save Notes</button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
   <script src="/static/app.js"></script>
 </body>
 </html>
-
