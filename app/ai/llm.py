@@ -7,7 +7,30 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
+from app.ai.rag import is_rag_configured, search_knowledge
 from app.core.config import Setting
+
+RAG_TOOL = types.Tool(
+    function_declarations=[
+        types.FunctionDeclaration(
+            name="search_knowledge",
+            description=(
+                "Search the user's uploaded documents, notes, and knowledge base "
+                "for relevant facts or answers."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": types.Schema(
+                        type=types.Type.STRING,
+                        description="Concise search query for the knowledge base.",
+                    )
+                },
+                required=["query"],
+            ),
+        )
+    ]
+)
 
 DEFAULT_LIVE_MODEL = "gemini-4-live"
 DEFAULT_VOICE = "Leda"
@@ -74,6 +97,14 @@ def build_live_config(
         else f"Prefer responding in {language_hint} unless the user clearly switches languages."
     )
 
+    rag_enabled = is_rag_configured()
+    rag_rule = (
+        " You also have access to `search_knowledge` for the user's uploaded notes and documents—"
+        "call it whenever the user asks about their stored data, files, or specific facts."
+        if rag_enabled
+        else ""
+    )
+
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
         speech_config=types.SpeechConfig(
@@ -89,10 +120,12 @@ def build_live_config(
         context_window_compression=types.ContextWindowCompressionConfig(
             sliding_window=types.SlidingWindow(),
         ),
+        tools=[RAG_TOOL] if rag_enabled else None,
         system_instruction=(
             "You are a helpful, natural voice assistant. Keep spoken responses clear, "
             "direct, and conversational without markdown or bullet lists. "
             + language_rule
+            + rag_rule
         ),
     )
 
@@ -127,10 +160,38 @@ async def _forward_client_audio(websocket: WebSocket, session: Any) -> None:
                 )
 
 
+async def _handle_tool_calls(websocket: WebSocket, session: Any, tool_call: Any) -> None:
+    """Execute Gemini Live function calls (RAG search) and return tool responses."""
+    responses: list[types.FunctionResponse] = []
+    for fc in tool_call.function_calls or []:
+        if fc.name == "search_knowledge":
+            query = str((fc.args or {}).get("query", "")).strip()
+            await websocket.send_json({"type": "rag_search", "query": query})
+            try:
+                matches = await asyncio.to_thread(search_knowledge, query, 4)
+                payload: dict[str, Any] = (
+                    {"matches": matches}
+                    if matches
+                    else {"matches": [], "note": "No matching information found in knowledge base."}
+                )
+            except Exception as exc:
+                payload = {"error": str(exc)}
+        else:
+            payload = {"error": f"Unknown tool: {fc.name}"}
+
+        responses.append(
+            types.FunctionResponse(id=fc.id, name=fc.name, response=payload)
+        )
+
+    if responses:
+        await session.send_tool_response(function_responses=responses)
+
+
 async def _forward_gemini_events(websocket: WebSocket, session: Any) -> None:
-    """Stream 24 kHz PCM audio, transcripts, and VAD/barge-in events to the client."""
+    """Stream 24 kHz PCM audio, transcripts, tool calls, and VAD events to the client."""
     while True:
         received_any = False
+        saw_tool_call = False
         async for response in session.receive():
             received_any = True
             if response.go_away:
@@ -140,6 +201,11 @@ async def _forward_gemini_events(websocket: WebSocket, session: Any) -> None:
                         "time_left": str(getattr(response.go_away, "time_left", "")),
                     }
                 )
+
+            if response.tool_call:
+                saw_tool_call = True
+                await _handle_tool_calls(websocket, session, response.tool_call)
+                continue
 
             server_content = response.server_content
             if not server_content:
@@ -175,7 +241,7 @@ async def _forward_gemini_events(websocket: WebSocket, session: Any) -> None:
                     ):
                         await websocket.send_bytes(part.inline_data.data)
 
-            if server_content.turn_complete:
+            if server_content.turn_complete and not saw_tool_call:
                 await websocket.send_json({"type": "turn_complete"})
 
         if not received_any:

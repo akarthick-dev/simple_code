@@ -4,3 +4,5 @@ websockets
 python-dotenv
 python-multipart
 google-genai
+upstash-vector
+pypdf

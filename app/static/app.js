@@ -15,6 +15,19 @@ const clearTranscriptBtn = document.getElementById("clearTranscriptBtn");
 const textForm = document.getElementById("textForm");
 const textInput = document.getElementById("textInput");
 const textSendBtn = document.getElementById("textSendBtn");
+const knowledgeBtn = document.getElementById("knowledgeBtn");
+const ragCount = document.getElementById("ragCount");
+const ragModal = document.getElementById("ragModal");
+const closeRagBtn = document.getElementById("closeRagBtn");
+const ragUploadForm = document.getElementById("ragUploadForm");
+const ragFileInput = document.getElementById("ragFileInput");
+const ragUploadBtn = document.getElementById("ragUploadBtn");
+const ragTextForm = document.getElementById("ragTextForm");
+const ragTitleInput = document.getElementById("ragTitleInput");
+const ragTextInput = document.getElementById("ragTextInput");
+const ragSaveBtn = document.getElementById("ragSaveBtn");
+const ragClearBtn = document.getElementById("ragClearBtn");
+const ragStatus = document.getElementById("ragStatus");
 const canvas = document.getElementById("visualizer");
 const ctx = canvas.getContext("2d");
 
@@ -133,7 +146,7 @@ function appendTranscript(role, text, finished) {
     transcriptEmpty.style.display = "none";
   }
 
-  let row = role === "user" ? activeUserTurn : activeAiTurn;
+  let row = role === "user" ? activeUserTurn : role === "ai" ? activeAiTurn : null;
   if (!row) {
     row = document.createElement("div");
     row.className = "turn";
@@ -141,7 +154,7 @@ function appendTranscript(role, text, finished) {
 
     const badge = document.createElement("span");
     badge.className = "turn-role";
-    badge.textContent = role === "user" ? "You" : "Gemini";
+    badge.textContent = role === "user" ? "You" : role === "system" ? "RAG" : "Gemini";
 
     const body = document.createElement("span");
     body.className = "turn-text";
@@ -153,7 +166,7 @@ function appendTranscript(role, text, finished) {
     if (role === "user") {
       activeUserTurn = row;
       activeAiTurn = null;
-    } else {
+    } else if (role === "ai") {
       activeAiTurn = row;
       activeUserTurn = null;
     }
@@ -369,6 +382,9 @@ async function startSession() {
         appendTranscript("user", msg.text, msg.finished);
       } else if (msg.type === "output_transcript") {
         appendTranscript("ai", msg.text, msg.finished);
+      } else if (msg.type === "rag_search") {
+        stageMeta.textContent = `Searching knowledge: "${msg.query || "..."}"`;
+        appendTranscript("system", `Looked up "${msg.query || "..."}"`, true);
       } else if (msg.type === "turn_complete") {
         activeUserTurn = null;
         activeAiTurn = null;
@@ -490,11 +506,119 @@ textForm.addEventListener("submit", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && document.activeElement !== textInput && ws) {
+  if (
+    e.code === "Space" &&
+    document.activeElement !== textInput &&
+    document.activeElement !== ragTitleInput &&
+    document.activeElement !== ragTextInput &&
+    ws
+  ) {
     e.preventDefault();
     toggleMute();
   }
 });
+
+async function refreshRagStats() {
+  try {
+    const res = await fetch("/api/rag/stats");
+    if (!res.ok) return;
+    const data = await res.json();
+    ragCount.textContent = String(data.vector_count ?? 0);
+    if (!data.configured) {
+      ragStatus.textContent = "Upstash not configured";
+    } else {
+      ragStatus.textContent = `${data.vector_count} chunks stored`;
+    }
+  } catch {
+    // ignore background stat errors
+  }
+}
+
+knowledgeBtn.addEventListener("click", () => {
+  ragModal.classList.remove("hidden");
+  refreshRagStats();
+});
+
+closeRagBtn.addEventListener("click", () => {
+  ragModal.classList.add("hidden");
+});
+
+ragModal.addEventListener("click", (e) => {
+  if (e.target === ragModal) {
+    ragModal.classList.add("hidden");
+  }
+});
+
+ragUploadForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = ragFileInput.files && ragFileInput.files[0];
+  if (!file) {
+    ragStatus.textContent = "Choose a file first";
+    return;
+  }
+  ragUploadBtn.disabled = true;
+  ragStatus.textContent = "Embedding & uploading...";
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/rag/upload", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Upload failed");
+    ragFileInput.value = "";
+    await refreshRagStats();
+    ragStatus.textContent = `Added ${data.chunks_added} chunks from ${data.title}`;
+  } catch (err) {
+    ragStatus.textContent = err.message;
+  } finally {
+    ragUploadBtn.disabled = false;
+  }
+});
+
+ragTextForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = ragTextInput.value.trim();
+  const title = ragTitleInput.value.trim() || "Notes";
+  if (!text) {
+    ragStatus.textContent = "Enter some text first";
+    return;
+  }
+  ragSaveBtn.disabled = true;
+  ragStatus.textContent = "Embedding & saving...";
+  try {
+    const res = await fetch("/api/rag/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Save failed");
+    ragTextInput.value = "";
+    ragTitleInput.value = "";
+    await refreshRagStats();
+    ragStatus.textContent = `Saved ${data.chunks_added} chunks`;
+  } catch (err) {
+    ragStatus.textContent = err.message;
+  } finally {
+    ragSaveBtn.disabled = false;
+  }
+});
+
+ragClearBtn.addEventListener("click", async () => {
+  ragClearBtn.disabled = true;
+  ragStatus.textContent = "Clearing...";
+  try {
+    const res = await fetch("/api/rag/clear", { method: "DELETE" });
+    if (!res.ok) throw new Error("Clear failed");
+    await refreshRagStats();
+    ragStatus.textContent = "Knowledge base cleared";
+  } catch (err) {
+    ragStatus.textContent = err.message;
+  } finally {
+    ragClearBtn.disabled = false;
+  }
+});
+
+refreshRagStats();
 
 // Restrained studio dial visualizer
 let smoothMic = 0;

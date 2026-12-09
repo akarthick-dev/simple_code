@@ -91,9 +91,45 @@
         <span>Mute</span>
         <span class="kbd">Space</span>
       </button>
+      <button type="button" class="btn" id="knowledgeBtn">
+        <span>Knowledge</span>
+        <span class="kbd" id="ragCount">0</span>
+      </button>
       <button type="button" class="btn" id="toggleTranscriptBtn">Hide Transcript</button>
     </footer>
   </main>
+
+  <div class="modal-backdrop hidden" id="ragModal" role="dialog" aria-modal="true" aria-labelledby="ragModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span id="ragModalTitle">Knowledge Base</span>
+        <button type="button" class="clear-btn" id="closeRagBtn">Close</button>
+      </div>
+
+      <div class="modal-body">
+        <form class="rag-section" id="ragUploadForm">
+          <label class="rag-label" for="ragFileInput">Upload file (.txt, .md, .pdf, .json)</label>
+          <div class="rag-row">
+            <input type="file" id="ragFileInput" accept=".txt,.md,.pdf,.json,.csv" />
+            <button type="submit" class="btn btn-sm" id="ragUploadBtn">Upload</button>
+          </div>
+        </form>
+
+        <form class="rag-section" id="ragTextForm">
+          <label class="rag-label" for="ragTitleInput">Or paste notes</label>
+          <input type="text" id="ragTitleInput" class="rag-input" placeholder="Title (e.g. Company FAQ, Resume, Notes)" />
+          <textarea id="ragTextInput" class="rag-textarea" rows="4" placeholder="Paste facts or text you want the voice AI to know..."></textarea>
+          <div class="rag-actions">
+            <span class="rag-status" id="ragStatus">Ready</span>
+            <div class="rag-btn-group">
+              <button type="button" class="clear-btn" id="ragClearBtn">Clear All</button>
+              <button type="submit" class="btn btn-sm btn-primary" id="ragSaveBtn">Save Notes</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>
